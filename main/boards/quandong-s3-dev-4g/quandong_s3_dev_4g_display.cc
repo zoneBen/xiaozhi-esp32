@@ -80,6 +80,7 @@ QuandongS3Dev4GDisplay::QuandongS3Dev4GDisplay(esp_lcd_panel_io_handle_t panel_i
 QuandongS3Dev4GDisplay::~QuandongS3Dev4GDisplay() {
     // 覆盖页先收：余额页析构会等正在进行的 HTTP 请求退出，
     // 必须赶在 LVGL 端口被基类拆掉之前完成。
+    navigation_ui_.reset();
     bill_ui_.reset();
     balance_ui_.reset();
     settings_ui_.reset();
@@ -114,6 +115,8 @@ void QuandongS3Dev4GDisplay::SetupUI() {
     CreateNetworkTapArea();
     CreateBillButton();
     CreateSettingsButton();
+    // 导航页定时器需要从开机就轮询 MQTT 快照，所以这里先建好（初始隐藏）
+    EnsureNavigationUiLocked();
 #if LV_USE_VECTOR_GRAPHIC
     CreateCatFace();
 #endif
@@ -393,6 +396,9 @@ void QuandongS3Dev4GDisplay::SetTheme(Theme* theme) {
     if (bill_ui_ != nullptr) {
         bill_ui_->RefreshTheme();
     }
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->RefreshTheme();
+    }
 }
 
 void QuandongS3Dev4GDisplay::ShowSettingsPage() {
@@ -405,8 +411,12 @@ void QuandongS3Dev4GDisplay::ShowSettingsPage() {
 }
 
 void QuandongS3Dev4GDisplay::ShowSettingsPageLocked() {
+    overlay_page_ = OverlayPage::kSettings;
     SetOverlayActiveLocked(true);
     CloseConfirmDialog();
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Hide();
+    }
     if (balance_ui_ != nullptr) {
         balance_ui_->Hide();
     }
@@ -424,7 +434,10 @@ void QuandongS3Dev4GDisplay::HideSettingsPageLocked() {
     if (settings_ui_ != nullptr) {
         settings_ui_->Hide();
     }
-    SetOverlayActiveLocked(false);
+    if (overlay_page_ == OverlayPage::kSettings) {
+        overlay_page_ = OverlayPage::kNone;
+    }
+    SetOverlayActiveLocked(overlay_page_ != OverlayPage::kNone);
 }
 
 void QuandongS3Dev4GDisplay::ShowBalancePage() {
@@ -438,8 +451,12 @@ void QuandongS3Dev4GDisplay::ShowBalancePage() {
 
 void QuandongS3Dev4GDisplay::ShowBalancePageLocked() {
     bill_returns_to_balance_ = false;
+    overlay_page_ = OverlayPage::kBalance;
     SetOverlayActiveLocked(true);
     CloseConfirmDialog();
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Hide();
+    }
     if (settings_ui_ != nullptr) {
         settings_ui_->Hide();
     }
@@ -457,15 +474,22 @@ void QuandongS3Dev4GDisplay::HideBalancePageLocked() {
     if (balance_ui_ != nullptr) {
         balance_ui_->Hide();
     }
-    SetOverlayActiveLocked(false);
+    if (overlay_page_ == OverlayPage::kBalance) {
+        overlay_page_ = OverlayPage::kNone;
+    }
+    SetOverlayActiveLocked(overlay_page_ != OverlayPage::kNone);
 }
 
 void QuandongS3Dev4GDisplay::ShowBillPageLocked(bool return_to_balance) {
     // 这个页面由“今日消耗”页进入，返回时回到今日消耗页，形成
     // 猫脸 -> 今日消耗 -> 余额/消耗折线 -> 今日消耗 的闭环。
     bill_returns_to_balance_ = return_to_balance;
+    overlay_page_ = OverlayPage::kBill;
     SetOverlayActiveLocked(true);
     CloseConfirmDialog();
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Hide();
+    }
     if (settings_ui_ != nullptr) {
         settings_ui_->Hide();
     }
@@ -488,11 +512,75 @@ void QuandongS3Dev4GDisplay::HideBillPageLocked() {
         if (balance_ui_ != nullptr) {
             // 回到今日消耗页；Show() 会恢复余额轮询并刷新一次。
             balance_ui_->Show();
+            overlay_page_ = OverlayPage::kBalance;
             SetOverlayActiveLocked(true);
             return;
         }
     }
-    SetOverlayActiveLocked(false);
+    if (overlay_page_ == OverlayPage::kBill || overlay_page_ == OverlayPage::kBalance) {
+        overlay_page_ = OverlayPage::kNone;
+    }
+    SetOverlayActiveLocked(overlay_page_ != OverlayPage::kNone);
+}
+
+void QuandongS3Dev4GDisplay::EnsureNavigationUiLocked() {
+    if (navigation_ui_ != nullptr) {
+        return;
+    }
+    navigation_ui_ = std::make_unique<NavigationUi>(this, MakeNavigationCallbacks());
+}
+
+void QuandongS3Dev4GDisplay::ShowNavigationPage() {
+    DisplayLockGuard lock(this);
+    if (!lock) {
+        ESP_LOGE(TAG, "加锁失败，导航页未打开");
+        return;
+    }
+    ShowNavigationPageLocked(true);
+}
+
+void QuandongS3Dev4GDisplay::HideNavigationPage() {
+    DisplayLockGuard lock(this);
+    if (!lock) {
+        return;
+    }
+    if (overlay_page_ != OverlayPage::kNavigation) {
+        return;
+    }
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Dismiss();
+    }
+    HideNavigationPageLocked();
+}
+
+void QuandongS3Dev4GDisplay::ShowNavigationPageLocked(bool manual) {
+    overlay_page_ = OverlayPage::kNavigation;
+    SetOverlayActiveLocked(true);
+    CloseConfirmDialog();
+    if (settings_ui_ != nullptr) {
+        settings_ui_->Hide();
+    }
+    if (balance_ui_ != nullptr) {
+        balance_ui_->Hide();
+    }
+    if (bill_ui_ != nullptr) {
+        bill_ui_->Hide();
+    }
+    EnsureNavigationUiLocked();
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Show(manual);
+    }
+    SetOverlayActiveLocked(true);
+}
+
+void QuandongS3Dev4GDisplay::HideNavigationPageLocked() {
+    if (navigation_ui_ != nullptr) {
+        navigation_ui_->Hide();
+    }
+    if (overlay_page_ == OverlayPage::kNavigation) {
+        overlay_page_ = OverlayPage::kNone;
+    }
+    SetOverlayActiveLocked(overlay_page_ != OverlayPage::kNone);
 }
 
 void QuandongS3Dev4GDisplay::SetOverlayActiveLocked(bool active) {
@@ -512,6 +600,34 @@ void QuandongS3Dev4GDisplay::SetOverlayActiveLocked(bool active) {
         }
     }
 #endif
+}
+
+NavigationUi::Callbacks QuandongS3Dev4GDisplay::MakeNavigationCallbacks() {
+    NavigationUi::Callbacks callbacks;
+    callbacks.is_blocked = [this]() {
+        // 其它覆盖页（设置 / 余额 / 账单 / 确认框）正在显示时不自动弹出
+        return overlay_page_ != OverlayPage::kNone &&
+               overlay_page_ != OverlayPage::kNavigation;
+    };
+    callbacks.on_request_show = [this]() {
+        // 由导航页 LVGL 定时器调用（LVGL 任务已持递归锁，这里再取一次是安全的）
+        DisplayLockGuard lock(this);
+        if (!lock) {
+            return;
+        }
+        if (overlay_page_ != OverlayPage::kNone &&
+            overlay_page_ != OverlayPage::kNavigation) {
+            return;
+        }
+        ShowNavigationPageLocked(false);
+    };
+    callbacks.on_request_hide = [this]() {
+        DisplayLockGuard lock(this);
+        if (lock) {
+            HideNavigationPageLocked();
+        }
+    };
+    return callbacks;
 }
 
 CatSettingsUi::Callbacks QuandongS3Dev4GDisplay::MakeSettingsCallbacks() {
@@ -565,6 +681,10 @@ DeepSeekBalanceUi::Callbacks QuandongS3Dev4GDisplay::MakeBalanceCallbacks() {
     callbacks.on_open_settings = [this]() {
         // 本回调由余额页的按钮事件调起，LVGL 锁已经在手；
         // 这里不恢复猫脸，因为下一帧就切到设置页。
+        overlay_page_ = OverlayPage::kSettings;
+        if (navigation_ui_ != nullptr) {
+            navigation_ui_->Hide();
+        }
         if (balance_ui_ != nullptr) {
             balance_ui_->Hide();
         }

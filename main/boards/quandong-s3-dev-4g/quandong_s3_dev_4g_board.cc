@@ -10,6 +10,7 @@
 #include "esp_lcd_ili9341.h"
 #include "ft6336_touch.h"
 #include "mcp_server.h"
+#include "nav_mqtt.h"
 #include "quandong_s3_dev_4g_display.h"
 #include "settings.h"
 
@@ -268,6 +269,43 @@ private:
                     "the page reports a missing token, ask the user to open Settings (gear icon) "
                     "and set DeepSeek Token first.");
             });
+
+        McpServer::GetInstance().AddTool(
+            "self.navigation.show",
+            "Show the AMap navigation overlay on the device screen. Use this when the user "
+            "asks to see navigation, the map, or driving directions from the phone for Amap "
+            "navigation.\n"
+            "The page shows the latest navigation snapshot published by the AmapBridge phone "
+            "app over MQTT (maneuver icon, distance, next road, speed, speed limit, traffic "
+            "light, lanes, remaining distance/time), and updates automatically. Tap the close "
+            "button on the top-right of the page to dismiss it.\n"
+            "Typical user phrases: \"显示导航\", \"查看导航\", \"打开导航页面\", \"看看高德导航\", "
+            "\"show navigation\".",
+            PropertyList(), [this](const PropertyList&) -> ToolResult {
+                if (display_ == nullptr) {
+                    return std::unexpected("Display is not ready");
+                }
+                display_->ShowNavigationPage();
+                return std::string(
+                    "The AMap navigation page is now open on the screen. It refreshes "
+                    "automatically from MQTT snapshots; tap the top-right close button to "
+                    "dismiss it.");
+            });
+
+        McpServer::GetInstance().AddTool(
+            "self.navigation.hide",
+            "Close the AMap navigation overlay on the device screen and return to the cat "
+            "face. The page will not pop up again during the current navigation session until "
+            "navigation stops and starts a new session.",
+            PropertyList(), [this](const PropertyList&) -> ToolResult {
+                if (display_ == nullptr) {
+                    return std::unexpected("Display is not ready");
+                }
+                display_->HideNavigationPage();
+                return std::string(
+                    "The AMap navigation page is hidden. It will pop up again only when a new "
+                    "navigation session starts.");
+            });
     }
 
     // 联网后确保后台账单任务已启动。任务只在第一次创建，之后用通知叫醒它
@@ -498,13 +536,17 @@ public:
     }
 
     // Application 只注册一个网络事件回调；这里包一层，在每次联网成功后
-    // 叫醒后台账单任务，再把事件原样转给 Application。
+    // 叫醒后台账单任务并启动/恢复导航 MQTT 服务，再把事件原样转给 Application。
     virtual void SetNetworkEventCallback(NetworkEventCallback callback) override {
         app_network_callback_ = std::move(callback);
         DualNetworkBoard::SetNetworkEventCallback(
             [this](NetworkEvent event, const std::string& data) {
                 if (event == NetworkEvent::Connected) {
                     EnsureHistoryTask();
+                    NavMqttService::GetInstance().SetNetworkConnected(true);
+                } else if (event == NetworkEvent::Disconnected ||
+                           event == NetworkEvent::WifiConfigModeEnter) {
+                    NavMqttService::GetInstance().SetNetworkConnected(false);
                 }
                 if (app_network_callback_) {
                     app_network_callback_(event, data);

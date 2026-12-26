@@ -7,6 +7,7 @@
 #include "deepseek_balance_ui.h"
 #include "deepseek_bill_ui.h"
 #include "deepseek_client.h"
+#include "navigation_ui.h"
 
 #include "display/lcd_display.h"
 
@@ -58,6 +59,10 @@ public:
     // 供板卡 MCP 工具调用
     void ShowBalancePage();
 
+    // 高德导航覆盖页（自动弹出之外的显式入口）
+    void ShowNavigationPage();
+    void HideNavigationPage();
+
     virtual void SetTheme(Theme* theme) override;
 
 private:
@@ -81,10 +86,14 @@ private:
     void HideBalancePageLocked();
     void ShowBillPageLocked(bool return_to_balance);
     void HideBillPageLocked();
+    void EnsureNavigationUiLocked();
+    void ShowNavigationPageLocked(bool manual);
+    void HideNavigationPageLocked();
     void SetOverlayActiveLocked(bool active);
     CatSettingsUi::Callbacks MakeSettingsCallbacks();
     DeepSeekBalanceUi::Callbacks MakeBalanceCallbacks();
     DeepSeekBillUi::Callbacks MakeBillCallbacks();
+    NavigationUi::Callbacks MakeNavigationCallbacks();
 
 #if LV_USE_VECTOR_GRAPHIC
     void CreateCatFace();
@@ -100,9 +109,13 @@ private:
     lv_obj_t* settings_button_ = nullptr;
     lv_obj_t* settings_icon_ = nullptr;
     lv_obj_t* top_bar_actions_tap_area_ = nullptr;
+    // 覆盖页互斥：同一时刻最多一个全屏覆盖页持有屏幕并暂停猫脸定时器
+    enum class OverlayPage { kNone, kSettings, kBalance, kBill, kNavigation };
+    OverlayPage overlay_page_ = OverlayPage::kNone;
     std::unique_ptr<CatSettingsUi> settings_ui_;
     std::unique_ptr<DeepSeekBalanceUi> balance_ui_;
     std::unique_ptr<DeepSeekBillUi> bill_ui_;
+    std::unique_ptr<NavigationUi> navigation_ui_;
     UiServices ui_services_;
     bool overlay_active_ = false;
     bool bill_returns_to_balance_ = false;
