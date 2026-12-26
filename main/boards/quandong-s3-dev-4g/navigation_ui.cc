@@ -439,9 +439,13 @@ void NavigationUi::Show(bool manual) {
     lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(root_);
     RefreshFromService(true);
+    ESP_LOGI(TAG, "导航页显示 (manual=%d)", manual ? 1 : 0);
 }
 
 void NavigationUi::Hide() {
+    if (visible_) {
+        ESP_LOGI(TAG, "导航页隐藏");
+    }
     visible_ = false;
     manual_hold_ = false;
     inactive_since_us_ = 0;
@@ -570,6 +574,12 @@ void NavigationUi::RefreshFromService(bool force) {
         HideObj(banner_);
         ShowObj(content_);
         ApplyContent(state.snapshot);
+        ESP_LOGI(TAG, "导航页刷新: state=%d maneuver=%s seg=%s next=%s road=%s speed=%d/%d tl=%s:%d lanes=%d",
+                 static_cast<int>(state.snapshot.state), state.snapshot.maneuver.c_str(),
+                 state.snapshot.seg_dis_text.c_str(), state.snapshot.next_road.c_str(),
+                 state.snapshot.road.c_str(), state.snapshot.speed, state.snapshot.limit,
+                 state.snapshot.traffic_light.color.c_str(), state.snapshot.traffic_light.countdown,
+                 static_cast<int>(state.snapshot.lanes.items.size()));
     } else {
         HideObj(content_);
         std::string text;
@@ -588,6 +598,7 @@ void NavigationUi::RefreshFromService(bool force) {
         lv_obj_set_style_bg_color(banner_, lv_color_hex(background), 0);
         ShowObj(banner_);
         lv_obj_move_foreground(banner_);
+        ESP_LOGI(TAG, "导航页横幅: %s", text.c_str());
     }
 
     if (close_button_ != nullptr) {
